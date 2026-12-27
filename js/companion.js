@@ -114,6 +114,8 @@ export class Companion {
     return this.queue;
   }
   cmd(b, label) { this.pending.push([label, Date.now()]); return this.send(b); }
+  // Région d'un message : seuls les relais qui connaissent cette région le répètent. Sans région, il part partout.
+  setScope(key) { this.pending.push([null, Date.now()]); return this.send(cat(0x36, 0, key || new Uint8Array(16))); }
   popLabel(def) {
     const t = Date.now();
     while (this.pending.length) { const [l, ts] = this.pending.shift(); if (t - ts < 30000) return l; }
@@ -166,13 +168,14 @@ export class Companion {
     const nb = new Uint8Array(32); nb.set(truncUtf8(name, 31));
     const sb = new Uint8Array(16); sb.set(secret.subarray(0, 16));
     this.cmd(cat(0x20, idx, nb, sb), name ? `canal ${idx}` : `suppression du canal ${idx}`);
+    this.slots[idx] = { name, secret: sb };          // réservé tout de suite : deux ajouts rapides ne prennent pas la même place
     this.send(Uint8Array.of(0x1F, idx));
   }
   deleteChannel(idx) { this.setChannel(idx, "", new Uint8Array(16)); }
   freeSlot() {
     for (let i = 0; i < this.maxChannels; i++) {
       const s = this.slots[i];
-      if (!s || (!s.name && !s.secret.some(x => x))) return i;
+      if (s && !s.name && !s.secret.some(x => x)) return i;     // une place pas encore lue n'est jamais écrasée
     }
     return null;
   }
@@ -236,15 +239,15 @@ export class Companion {
       E("message", this.parseMsg(f));
       this.send(Uint8Array.of(0x0A));
     } else if (c === 0x88 && f.length >= 4) {
-      E("rx", { snr: s8(f[1]) / 4, rssi: s8(f[2]), len: f.length - 3 });
+      E("rx", { snr: s8(f[1]) / 4, rssi: s8(f[2]), len: f.length - 3, raw: f.slice(3) });
     } else if (c === 0x82) {
       E("info", { text: "message bien reçu par le destinataire", ok: true });
     } else if (c === 0x06) {
       E("info", { text: `${this.popLabel("message")} : envoyé${f.length > 1 && f[1] ? " (par inondation)" : ""}`, ok: true });
     } else if (c === 0x00) {
-      E("info", { text: `${this.popLabel("commande")} : OK`, ok: true });
+      const l = this.popLabel("commande"); if (l !== null) E("info", { text: `${l} : OK`, ok: true });
     } else if (c === 0x01) {
-      E("info", { text: `${this.popLabel("commande")} : refusé (${f.length > 1 ? (ERREURS[f[1]] || "code " + f[1]) : "refusée"})`, ok: false });
+      E("info", { text: `${this.popLabel("commande") ?? "région (micrologiciel trop ancien ?)"} : refusé (${f.length > 1 ? (ERREURS[f[1]] || "code " + f[1]) : "refusée"})`, ok: false });
     } else if (c === 0x09 && f.length >= 5) {
       E("time", { time: dv.getUint32(1, true) });
     } else if (c === 0x0C && f.length >= 3) {
@@ -308,7 +311,7 @@ export class Companion {
       const ct = Object.values(this.contacts).find(x => x.pubkey.startsWith(pre));
       d.from = ct ? ct.name : pre; d.pubkey = ct ? ct.pubkey : pre;
     }
-    const pl = f[i]; d.hops = pl === 0xFF ? null : pl;
+    const pl = f[i]; d.hops = pl === 0xFF ? null : pl & 0x3F;
     const tt = f[i + 1]; d.cli = tt === 1;
     d.timestamp = new DataView(f.buffer, f.byteOffset).getUint32(i + 2, true);
     let body = f.subarray(i + 6);

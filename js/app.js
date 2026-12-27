@@ -4,8 +4,10 @@ import { BleLink } from "./ble.js";
 import { BBS } from "./bbs.js";
 import * as K from "./sky.js";
 import { bestPath, buildRoute } from "./route.js";
+import { Finder, THEMES, suggestions, search, slug, depInfo } from "./finder.js";
+import { DEPARTEMENTS } from "./names.js";
 
-const APP_VERSION = "1.1.1";                       // à garder identique dans sw.js
+const APP_VERSION = "1.2";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -77,6 +79,7 @@ function showTab(t) {
   if (t === "sat") satShow();
   if (t === "prop") propShow();
   if (t === "bbs") bbsFill();
+  if (t === "channels") renderChannels();
 }
 
 // ====================================================================== connexion au module
@@ -104,7 +107,7 @@ $("#btn-connect").onclick = async () => {
     $("#btn-connect").textContent = "🟢 " + name;
     $("#btn-connect").classList.add("on");
     status("connecté à " + name, true);
-    client.start();
+    client.start(); finder.load(); scheduleChannels();
     setTimeout(() => { if (client) { client.getBattery(); client.getStats(); client.getTime(); } }, 1500);
   } catch (e) {
     cleanup();
@@ -119,6 +122,7 @@ function cleanup() {
   client = null;
   $("#btn-connect").textContent = "🔵 Connecter";
   $("#btn-connect").classList.remove("on");
+  scheduleChannels();
 }
 function disconnect() { if (link) link.disconnect(); cleanup(); status("déconnecté"); }
 
@@ -129,6 +133,7 @@ function onEvent(type, d) {
     case "channels":
       channelIdx = {}; slots = d.slots;
       for (const [i, n] of Object.entries(d.channels)) { channelIdx[n] = +i; ensureConv("ch:" + n, n); }
+      finder.setOwn(slots); scheduleChannels();
       renderConvs(); if (!$("#sheet").hidden && $("#sheet-title").textContent === "Canaux du module") channelsSheet();
       break;
     case "contact": {
@@ -139,6 +144,7 @@ function onEvent(type, d) {
     case "message": onMessage(d); break;
     case "info": status(d.text, d.ok); mlog(d.text); break;
     case "error": status(d, false); break;
+    case "rx": if (d.raw) finder.onRaw(d.raw, d.snr); break;
     case "battery": stateSet("batt", `${(d.mv / 1000).toFixed(2)} V (≈ ${battPct(d.mv)} %)`); if (d.total_kb) stateSet("mem", `${d.used_kb} / ${d.total_kb} Ko`); break;
     case "stats":
       if (d.kind === "core") stateSet("up", fmtDur(d.uptime));
@@ -223,7 +229,7 @@ $("#send-form").onsubmit = e => {
   if (currentConv.startsWith("ch:")) {
     const idx = channelIdx[currentConv.slice(3)];
     if (idx === undefined) { status("ce canal n'est plus dans le module", false); return; }
-    client.sendChannelText(idx, t);
+    sendToChannel(idx, currentConv.slice(3), t);
   } else client.sendDirectText(currentConv.slice(3), t);
   addMsg(currentConv, convs[currentConv].title, { t: Date.now(), who: selfInfo.name || "moi", text: t, me: true });
   $("#send-text").value = "";
@@ -240,7 +246,7 @@ $("#btn-refresh").onclick = () => { if (!client) return status("connecte d'abord
 
 // ---- canaux du module
 let selSlot = null;
-$("#btn-channels").onclick = () => { if (!client) return status("connecte d'abord le module", false); channelsSheet(); };
+$("#btn-channels").onclick = () => showTab("channels");
 function channelKind(name, sec) {
   if (toHex(sec) === toHex(PUBLIC_SECRET)) return "Public";
   return name.startsWith("#") ? "à mot-dièse" : "privé";
@@ -261,8 +267,10 @@ function channelsSheet() {
 }
 function store_(name, secret, idx = null) {
   if (idx === null) idx = client.freeSlot();
-  if (idx === null) return toast("Plus d'emplacement libre : supprime d'abord un canal");
+  if (idx === null) return toast("Pas de place libre (ou canaux pas encore lus) : attends un instant, ou supprime un canal");
   client.setChannel(idx, name, secret);
+  ensureConv("ch:" + name, name); saveConvs();
+  toast(`« ${name} » ajouté au module`);
 }
 async function addHashtag() {
   let n = (prompt("Nom du canal (ex. france, vaucluse) :") || "").trim();
@@ -292,6 +300,81 @@ function deleteSlot() {
   const s = slots[selSlot]; if (!s || !s.name) return toast("Choisis d'abord un canal dans la liste");
   if (confirm(`Supprimer le canal « ${s.name} » du module ?`)) client.deleteChannel(selSlot);
 }
+
+// ====================================================================== onglet Canaux : trouver et ajouter
+const finder = new Finder(store, () => scheduleChannels());
+let chTimer = null, chScopes = store.get("ch-scopes", {});       // nom du canal -> région (« fr-84 »…)
+function scheduleChannels() { clearTimeout(chTimer); chTimer = setTimeout(() => { if (currentTab === "channels") renderChannels(); }, 200); }
+const inModule = name => Object.values(slots).some(s => s && s.name === name && s.secret.some(x => x));
+async function addChannel(name) {
+  if (!client) return status("connecte d'abord le module", false), toast("Connecte d'abord ton module (bouton en haut)");
+  if (inModule(name)) return toast("Ce canal est déjà dans ton module");
+  store_(name, name === "Public" ? PUBLIC_SECRET : await hashtagSecret(name)); scheduleChannels();
+}
+function openChannel(name) { ensureConv("ch:" + name, name); showTab("chat"); openConv("ch:" + name); }
+async function sendToChannel(idx, name, text) {
+  const c = client, region = chScopes[name];
+  if (!region) { c.sendChannelText(idx, text); return; }
+  const key = await hashtagSecret("#" + region);
+  c.setScope(key); c.sendChannelText(idx, text); c.setScope(null);
+}
+function chRow(name, info, extra = null) {
+  const has = inModule(name);
+  return el("li", { class: "ch" }, el("span", { class: "ico" }, name === "Public" ? "📢" : "＃"),
+    el("div", { class: "main" }, el("div", { class: "t" }, name.replace(/^#/, "")), el("div", { class: "s" }, info), extra),
+    has ? el("button", { class: "mini", onclick: () => openChannel(name) }, "Ouvrir") : el("button", { class: "mini add", onclick: () => addChannel(name) }, "＋ Ajouter"));
+}
+function renderChannels() {
+  // --- entendus
+  const f = Object.entries(finder.found).sort((a, b) => b[1].t - a[1].t), ul = $("#c-found"); ul.innerHTML = "";
+  for (const [n, d] of f) {
+    const last = d.text != null ? el("div", { class: "s" }, `${d.who ? d.who + " : " : ""}${d.text}`) : null;
+    ul.append(chRow(n, `${d.count} message${d.count > 1 ? "s" : ""} • ${ago(d.t / 1000)}${d.hops != null ? " • " + (d.hops ? `${d.hops} relais` : "direct") : ""}`, last));
+  }
+  $("#c-state").textContent = client ? "🟢 Écoute en cours : laisse l'appli ouverte, les canaux apparaissent dès qu'un message passe."
+    : "Connecte ton module (bouton en haut) pour écouter le réseau.";
+  const u = finder.unknown.length;
+  $("#c-unknown").textContent = u ? `${u} message${u > 1 ? "s" : ""} sur des canaux non reconnus (canal privé, ou nom que l'appli ne connaît pas).` : "";
+  $("#c-try").hidden = !u;
+  // --- suggestions ou recherche
+  const q = $("#c-search").value.trim(), dep = store.get("dep", "84"), list = $("#c-suggest"); list.innerHTML = "";
+  const items = q ? search(q) : [...THEMES.slice(0, 2), ...suggestions(dep), ...THEMES.slice(2)];
+  const s = slug(q);
+  if (s && !items.some(i => i[0] === s)) items.unshift([s, "Nom libre"]);
+  for (const [n, t] of items) list.append(chRow("#" + n, t + (finder.found["#" + n] ? " • entendu ✔" : "")));
+  // --- mes canaux
+  const mine = $("#c-mine");
+  if (document.activeElement && document.activeElement.classList.contains("scope") && mine.contains(document.activeElement)) return;   // liste ouverte : ne pas la refermer
+  mine.innerHTML = "";
+  const d = depInfo(dep), regions = [["", "Partout (sans région)"], ["fr", "France (fr)"]];
+  if (d && d[3]) regions.push(["fr-" + d[3], `Ma région (fr-${d[3]})`]);
+  if (d) regions.push(["fr-" + d[0].toLowerCase(), `Mon département (fr-${d[0].toLowerCase()})`]);
+  let used = 0;
+  for (const sl of Object.values(slots)) {
+    if (!sl || !sl.name || !sl.secret.some(x => x)) continue;
+    used++;
+    const cur = chScopes[sl.name] || "", opts = regions.some(r => r[0] === cur) ? regions : [...regions, [cur, cur]];
+    const sel = el("select", { class: "scope", onchange: e => { if (e.target.value) chScopes[sl.name] = e.target.value; else delete chScopes[sl.name]; store.set("ch-scopes", chScopes); e.target.blur(); } },
+      opts.map(([v, t]) => el("option", v === cur ? { value: v, selected: "" } : { value: v }, t)));
+    mine.append(chRow(sl.name, channelKind(sl.name, sl.secret), el("label", { class: "scope-l" }, "Envoyer vers ", sel)));
+  }
+  $("#c-count").textContent = client ? `${used} canaux sur ${client.maxChannels} places.` : "Connecte ton module pour voir ses canaux.";
+  $("#c-manage").hidden = !client;
+}
+$("#c-dep").append(...DEPARTEMENTS.map(d => el("option", { value: d[0] }, `${d[0]} ${d[1]}`)));
+$("#c-dep").value = store.get("dep", "84");
+$("#c-dep").onchange = e => { store.set("dep", e.target.value); renderChannels(); };
+$("#c-search").oninput = scheduleChannels;
+$("#c-clear").onclick = () => { if (confirm("Effacer la liste des canaux entendus ? Les canaux de ton module ne changent pas.")) finder.clear(); };
+$("#c-try").onsubmit = async e => {
+  e.preventDefault(); const t = $("#c-try-name").value.trim(); if (!t) return;
+  const n = await finder.tryName(t);
+  toast(n ? `Trouvé : ${n} message(s) sur #${slug(t)}` : `Rien sur #${slug(t)} pour l'instant. Le nom est gardé pour la suite.`);
+  $("#c-try-name").value = "";
+};
+$("#c-private").onclick = need(() => createPrivate());
+$("#c-join").onclick = need(() => joinPrivate());
+$("#c-manage").onclick = need(() => channelsSheet());
 
 // ====================================================================== nœuds
 let routeKey = null, nodeView = "list", nodeMap = null, nodeLayer = null, nodeTimer = null;
