@@ -121,3 +121,26 @@ table.slots tr.sel { background: var(--accent-bg); }
 .route .steps { list-style: none; margin: 6px 0; padding: 0; } .route .steps small { color: var(--muted); }
 .route .steps .leg { color: var(--accent); font-size: 13px; padding-left: 5px; }
 .minimap { height: 210px; border-radius: 10px; margin-top: 8px; }
+
+/* ---- onglet Canaux */
+.list li.ch { cursor: default; padding: 8px 10px; }
+.list li.ch .ico { color: var(--accent); font-weight: 800; }
+.mini { padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+.mini.add { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+#c-suggest { max-height: 330px; overflow-y: auto; margin-bottom: 10px; }
+#c-try { padding: 0; border: none; background: none; }
+#c-try[hidden], #c-manage[hidden] { display: none; }
+.scope-l { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; white-space: nowrap; }
+.scope-l select { margin: 0; padding: 4px 6px; font-size: 13px; min-width: 0; }
+nav#nav button { min-width: 0; }
+
+/* ---- grand écran (PC, tablette) : les onglets passent à gauche */
+@media (min-width: 860px) {
+  body { display: grid; grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  body > header, body > .status, body > .update, body > main { grid-column: 2; }
+  header#top { grid-row: 1; } #status { grid-row: 2; } #update-bar { grid-row: 3; } main { grid-row: 4; }
+  nav#nav { grid-column: 1; grid-row: 1 / -1; flex-direction: column; justify-content: flex-start; gap: 4px; padding-top: 10px;
+    border-top: none; border-right: 1px solid var(--line); overflow-y: auto; }
+  nav#nav button { flex: none; padding: 10px 0; }
+  nav#nav button.on { background: var(--accent-bg); }
+}
