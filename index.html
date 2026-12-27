@@ -23,6 +23,28 @@
 <div id="update-bar" class="update" hidden><span>Nouvelle version prête</span><button id="btn-reload">Charger</button></div>
 
 <main>
+  <!-- ======================= CANAUX -->
+  <section id="tab-channels" class="tab">
+    <div class="card"><h3>📡 Canaux entendus <button id="c-clear" class="small">Effacer</button></h3>
+      <p id="c-state" class="hint"></p>
+      <ul id="c-found" class="list"></ul>
+      <p id="c-unknown" class="hint"></p>
+      <form id="c-try" class="send" hidden><input id="c-try-name" autocomplete="off" placeholder="Essayer un nom de canal…"><button>Essayer</button></form>
+    </div>
+    <div class="card"><h3>➕ Ajouter un canal</h3>
+      <label>Chercher (ville, département, thème)<input id="c-search" type="search" autocomplete="off" placeholder="ex. : orange, gard, météo"></label>
+        <label>Mon département (pour les suggestions)<select id="c-dep"></select></label>
+      <ul id="c-suggest" class="list"></ul>
+      <div class="grid2"><button id="c-private">🔒 Créer un privé</button><button id="c-join">🔑 Rejoindre un privé</button></div>
+    </div>
+    <div class="card"><h3>＃ Mes canaux</h3>
+      <p id="c-count" class="hint"></p>
+      <ul id="c-mine" class="list"></ul>
+      <p class="hint">« Envoyer vers » limite jusqu'où part ton message. Un relais qui ne connaît pas la région choisie ne le répète pas : dans le doute, laisse « Partout ».</p>
+      <button id="c-manage" class="wide">Renommer, copier la clé, supprimer…</button>
+    </div>
+  </section>
+
   <!-- ======================= MESSAGES -->
   <section id="tab-chat" class="tab active">
     <div id="conv-list-view">
@@ -143,6 +165,7 @@
 </main>
 
 <nav id="nav">
+  <button data-tab="channels">＃<span>Canaux</span></button>
   <button data-tab="chat" class="on">💬<span>Messages</span></button>
   <button data-tab="nodes">📍<span>Nœuds</span></button>
   <button data-tab="module">⚙<span>Module</span></button>

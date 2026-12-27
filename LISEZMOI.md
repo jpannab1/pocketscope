@@ -1,4 +1,4 @@
-# PocketScope 1.1.1
+# PocketScope 1.2
 
 © FR84jp — la version Android de RadioScope.
 
@@ -12,6 +12,15 @@ PocketScope est une **appli web installable** : elle s'ouvre dans Chrome pour An
 - **☀ Propagation** : flux solaire et indice Kp (NOAA), lever et coucher du soleil, état des bandes HF maintenant et sur 24 h (même modèle que RadioScope).
 
 Thème clair par défaut, sombre avec le bouton ☾ en haut à droite. L'appli marche aussi sans Internet, sauf la carte (les zones déjà vues restent en mémoire), les orbites et les données solaires (les dernières reçues sont gardées).
+
+## Nouveautés de la 1.2
+
+- Nouvel onglet **＃ Canaux**, tout à gauche :
+  - **Canaux entendus** : l'appli écoute le réseau et reconnaît les canaux publics (#mot-dièse) où quelqu'un parle, avec le dernier message. Un bouton les ajoute au module. Elle essaie environ 6000 noms (villes, départements, régions, thèmes) ; on peut en essayer d'autres. Les canaux privés ne peuvent pas être lus, ils sont seulement comptés.
+  - **Ajouter un canal** : recherche par ville, département ou thème, suggestions selon le département, canaux privés.
+  - **Mes canaux** : pour chacun, choix de la région où partent les messages (France, région, département).
+- Sur PC et tablette, les onglets sont à gauche de l'écran.
+- Correction : nombre de relais faux dans les messages quand le réseau utilise des codes de 2 ou 3 octets.
 
 ## Nouveautés de la 1.1.1
 
@@ -58,6 +67,7 @@ Autre possibilité si ta Home Assistant est joignable en https depuis l'extérie
 
 ## Logiciels utilisés
 
+- Noms des communes : @etalab/decoupage-administratif — licence MIT, données INSEE.
 - Leaflet (carte) — licence BSD-2, voir `vendor/leaflet/LICENSE.txt`.
 - satellite.js (calcul des orbites SGP4) — licence MIT, voir `vendor/satellite-LICENSE.txt`.
 - Fonds de carte © contributeurs OpenStreetMap ; données solaires NOAA SWPC ; orbites CelesTrak.
