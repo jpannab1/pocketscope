@@ -20,6 +20,8 @@
 </header>
 <div id="status" class="status">Pas de module connecté</div>
 
+<div id="update-bar" class="update" hidden><span>Nouvelle version prête</span><button id="btn-reload">Charger</button></div>
+
 <main>
   <!-- ======================= MESSAGES -->
   <section id="tab-chat" class="tab active">
@@ -91,6 +93,10 @@
     <div class="card"><h3>Console et réponses</h3>
       <form id="cli-form" class="send"><input id="cli-text" placeholder="commande du module, ex. : get radio"><button>Envoyer</button></form>
       <pre id="m-log" class="log"></pre>
+    </div>
+    <div class="card"><h3>Application</h3>
+      <p id="app-version" class="hint"></p>
+      <button id="btn-update">🔄 Chercher une mise à jour</button>
     </div>
   </section>
 

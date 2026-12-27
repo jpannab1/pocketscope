@@ -1,4 +1,4 @@
-# PocketScope 1.0
+# PocketScope 1.1
 
 © FR84jp — la version Android de RadioScope.
 
@@ -12,6 +12,13 @@ PocketScope est une **appli web installable** : elle s'ouvre dans Chrome pour An
 - **☀ Propagation** : flux solaire et indice Kp (NOAA), lever et coucher du soleil, état des bandes HF maintenant et sur 24 h (même modèle que RadioScope).
 
 Thème clair par défaut, sombre avec le bouton ☾ en haut à droite. L'appli marche aussi sans Internet, sauf la carte (les zones déjà vues restent en mémoire), les orbites et les données solaires (les dernières reçues sont gardées).
+
+## Nouveautés de la 1.1
+
+- Un appui sur un répéteur ou un utilisateur (liste ou carte) affiche sa **distance en km**, son cap, et la **route** : chaque relais traversé, les km de chaque étape, la longueur totale et une petite carte.
+- « Chercher la route » interroge le réseau ; « Voir la route en grand » la trace sur la carte des nœuds ; « Y aller en voiture » ouvre Google Maps.
+- Mises à jour : l'appli les télécharge seule et affiche « Nouvelle version prête ». Numéro de version et bouton « Chercher une mise à jour » en bas de l'onglet Module.
+- Correction : nombre de relais faux quand le réseau utilise des codes de 2 ou 3 octets.
 
 ## Mettre l'appli en ligne (une seule fois)
 
