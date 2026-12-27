@@ -3,6 +3,9 @@ import { Companion, NODE_TYPES, PUBLIC_SECRET, RADIO_PRESETS, TELEMETRY_MODES, h
 import { BleLink } from "./ble.js";
 import { BBS } from "./bbs.js";
 import * as K from "./sky.js";
+import { bestPath, buildRoute } from "./route.js";
+
+const APP_VERSION = "1.1";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -42,13 +45,15 @@ let toastT = null;
 function toast(t) { const x = $("#toast"); x.textContent = t; x.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (x.hidden = true), 3500); }
 function status(t, ok = null) { const s = $("#status"); s.textContent = t; s.className = "status" + (ok === true ? " ok" : ok === false ? " bad" : ""); }
 function sheet(title, content) {
+  closeSheet();
   $("#sheet-title").textContent = title;
   const c = $("#sheet-content"); c.innerHTML = "";
   if (Array.isArray(content)) c.append(el("div", { class: "actions" }, content.filter(Boolean).map(([t, fn]) => el("button", { onclick: () => { closeSheet(); fn(); } }, t))));
   else c.append(content);
   $("#sheet").hidden = false;
 }
-function closeSheet() { $("#sheet").hidden = true; }
+let sheetCleanup = null, openNode = null;
+function closeSheet() { $("#sheet").hidden = true; openNode = null; if (sheetCleanup) { sheetCleanup(); sheetCleanup = null; } }
 $("#sheet-close").onclick = closeSheet;
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
 async function copy(t) { try { await navigator.clipboard.writeText(t); toast("Copié dans le presse-papiers"); } catch (e) { prompt("À copier :", t); } }
@@ -144,6 +149,7 @@ function onEvent(type, d) {
     case "uri": copy(d.uri); mlog("carte de contact : " + d.uri); break;
     case "cli": mlog("module > " + d.text); break;
     case "login": case "status": case "telemetry": case "path": case "trace": {
+      if (type === "path" && onRouteFound(d)) { mlog(describeRemote(type, d)); break; }
       const t = describeRemote(type, d);
       mlog(t); status(t.split("\n")[0], type !== "login" || d.ok);
       if (type !== "login" || !d.ok) sheet("Réponse", el("pre", { class: "log" }, t));
@@ -288,7 +294,7 @@ function deleteSlot() {
 }
 
 // ====================================================================== nœuds
-let nodeView = "list", nodeMap = null, nodeLayer = null, nodeTimer = null;
+let routeKey = null, nodeView = "list", nodeMap = null, nodeLayer = null, nodeTimer = null;
 $$("#tab-nodes .seg button").forEach(b => b.onclick = () => {
   nodeView = b.dataset.v;
   $$("#tab-nodes .seg button").forEach(x => x.classList.toggle("on", x === b));
@@ -300,6 +306,10 @@ function home() {
   if (selfInfo.lat || selfInfo.lon) return [selfInfo.lat, selfInfo.lon];
   try { return K.locatorToLatLon(store.get("locator", "JN24JD")); } catch (e) { return [44.14, 4.79]; }
 }
+function hopsText(n) { const b = bestPath(n); return !b ? "route inconnue" : b.path.length ? `${b.path.length} relais` : "direct"; }
+const CARD = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+const cardinal = b => CARD[Math.round(b / 45) % 8];
+const km = d => d < 10 ? `${d.toFixed(1)} km` : `${Math.round(d)} km`;
 function scheduleNodes() { clearTimeout(nodeTimer); nodeTimer = setTimeout(renderNodes, 300); }
 const TYPE_ICON = { "Relais": "📶", "Compagnon": "📱", "Salon (room)": "💬", "Capteur": "🌡", "?": "❔" };
 const TYPE_COLOR = { "Relais": "#d9631e", "Compagnon": "#1170a8", "Salon (room)": "#6b4fd8", "Capteur": "#1b9a63", "?": "#888" };
@@ -313,7 +323,7 @@ function renderNodes() {
   for (const n of list) {
     const recent = Date.now() / 1000 - (n.last_advert || 0) < 86400;
     const info = [n.node_type, n.d != null ? `${n.d.toFixed(1)} km, cap ${Math.round(n.b)}°` : null,
-      n.path_len >= 0 ? (n.path_len === 0 ? "direct" : `${n.path_len} saut(s)`) : "inondation", ago(n.last_advert)].filter(Boolean).join(" • ");
+      hopsText(n), ago(n.last_advert)].filter(Boolean).join(" • ");
     ul.append(el("li", { class: recent ? "" : "dim", onclick: () => nodeMenu(n.pubkey) },
       el("span", { class: "ico" }, TYPE_ICON[n.node_type] || "❔"),
       el("div", { class: "main" }, el("div", { class: "t" }, n.name || n.pubkey.slice(0, 8)), el("div", { class: "s" }, info))));
@@ -342,29 +352,101 @@ function drawNodeMap(fit = false) {
     m.on("click", () => nodeMenu(n.pubkey));
     pts.push([n.lat, n.lon]);
   }
+  if (routeKey && nodes[routeKey]) {
+    const rp = drawRoute(nodeLayer, nodes[routeKey]);
+    if (fit && rp.length > 1) { nodeMap.fitBounds(rp, { padding: [40, 40], maxZoom: 14 }); return; }
+  }
   if (fit && pts.length > 1) nodeMap.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
 }
 
 let consoleFor = null;
 function need(fn) { return () => client ? fn(client) : status("connecte d'abord le module", false); }
+// Trace la route sur une carte : trait plein entre deux positions connues, pointillé s'il manque un relais entre les deux.
+function drawRoute(layer, n) {
+  const r = buildRoute(n, nodes, home(), distBearing), pts = [];
+  let prev = null, gap = !r.known;
+  for (const s of r.steps) {
+    if (!s.pos) { gap = true; continue; }
+    if (prev) L.polyline([prev, s.pos], { color: r.known ? "#d9631e" : "#777", weight: 4, opacity: .9, dashArray: gap ? "4 8" : null }).addTo(layer);
+    pts.push(s.pos); prev = s.pos; gap = !r.known;
+  }
+  return pts;
+}
+function routeCard(n) {
+  const h = home(), r = buildRoute(n, nodes, h, distBearing), box = el("div", { class: "route" });
+  const has = n.lat != null && (n.lat || n.lon);
+  if (has) {
+    const [d, b] = distBearing(h[0], h[1], n.lat, n.lon);
+    box.append(el("div", { class: "big" }, km(d), el("small", {}, ` à vol d'oiseau • cap ${Math.round(b)}° (${cardinal(b)})`)));
+  } else box.append(el("div", { class: "hint" }, "Distance inconnue : ce nœud n'indique pas sa position."));
+  box.append(el("div", { class: "rt" }, !r.known ? "Route : inconnue pour l'instant" : r.relays ? `Route : ${r.relays} relais` : "Route : directe, sans relais"));
+  if (r.known) {
+    const ul = el("ol", { class: "steps" });
+    r.steps.forEach((s, i) => {
+      if (i) ul.append(el("li", { class: "leg" }, s.leg != null ? `↓ ${km(s.leg)}` : "↓ distance inconnue"));
+      ul.append(el("li", {}, i === 0 ? "🏠 Moi" : `${TYPE_ICON[s.type] || "❔"} ${s.name}`,
+        s.guess ? el("small", {}, ` (probable : ${s.count} relais ont le même code ${s.hash})`) : null));
+    });
+    box.append(ul);
+    if (r.relays && r.total != null) box.append(el("div", { class: "hint" }, `Longueur de la route : ${r.complete ? "" : "au moins "}${km(r.total)}`));
+    if (r.found) box.append(el("div", { class: "hint" }, `Route trouvée ${ago(r.found)}.`));
+    if (r.back && r.back.join() !== [...r.path].reverse().join()) box.append(el("div", { class: "hint" },
+      "Retour par : " + (r.back.length ? r.back.map(x => pathName(x)).join(" → ") : "liaison directe")));
+  }
+  if (r.steps.filter(s => s.pos).length > 1) {
+    const m = el("div", { class: "minimap" }); box.append(m);
+    setTimeout(() => {
+      if (!m.isConnected) return;
+      const map = L.map(m, { zoomControl: false, scrollWheelZoom: false });
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+      map.fitBounds(r.steps.filter(s => s.pos).map(s => s.pos), { padding: [28, 28], maxZoom: 14 });
+      drawRoute(map, n);
+      r.steps.forEach((s, i) => s.pos && L.circleMarker(s.pos, { radius: 7, color: "#fff", weight: 2, fillOpacity: 1, fillColor: i ? TYPE_COLOR[s.type] || "#888" : "#e53935" })
+        .bindTooltip(i ? s.name : "Moi", { permanent: true, direction: "top", className: "lbl", offset: [0, -6] }).addTo(map));
+      sheetCleanup = () => map.remove();
+    }, 60);
+  }
+  return box;
+}
+function pathName(hash) { const c = Object.values(nodes).filter(x => x.node_type === "Relais" && x.pubkey.startsWith(hash)); return c.length === 1 ? c[0].name : `relais ${hash}`; }
+let searchT = null;
+function searchRoute(key) {
+  need(c => {
+    c.pathDiscovery(key); toast("Recherche de la route… (jusqu'à 30 secondes)");
+    clearTimeout(searchT);
+    searchT = setTimeout(() => toast("Pas de réponse. Pour un répéteur, connecte-toi d'abord dessus (🔐), puis recommence."), 30000);
+  })();
+}
+function onRouteFound(d) {
+  const key = Object.keys(nodes).find(k => d.prefix && k.startsWith(d.prefix));
+  if (!key || d.out === null) return false;
+  clearTimeout(searchT);
+  nodes[key].disc = { out: d.out, in: d.in, t: Math.floor(Date.now() / 1000) };
+  store.set("nodes", nodes); renderNodes();
+  if (openNode === key) nodeMenu(key); else toast(`Route trouvée vers « ${nodes[key].name} »`);
+  return true;
+}
 function nodeMenu(key) {
-  const n = nodes[key] || { name: key.slice(0, 8), node_type: "?" };
-  const adm = ["Relais", "Salon (room)", "Capteur"].includes(n.node_type);
-  sheet(`${TYPE_ICON[n.node_type] || ""} ${n.name || key.slice(0, 8)}`, [
+  const n = nodes[key] || { pubkey: key, name: key.slice(0, 8), node_type: "?" };
+  const adm = ["Relais", "Salon (room)", "Capteur"].includes(n.node_type), has = n.lat != null && (n.lat || n.lon), bp = bestPath(n);
+  const act = list => el("div", { class: "actions" }, list.filter(Boolean).map(([t, fn, stay]) => el("button", { onclick: () => { if (!stay) closeSheet(); fn(); } }, t)));
+  sheet(`${TYPE_ICON[n.node_type] || ""} ${n.name || key.slice(0, 8)}`, el("div", {}, routeCard(n), act([
+    [bp ? "🧭 Rechercher la route à nouveau" : "🧭 Chercher la route", () => searchRoute(key), true],
+    has && ["🗺 Voir la route en grand", () => { routeKey = key; showTab("nodes"); $('#tab-nodes .seg button[data-v="map"]').click(); }],
+    has && ["🚗 Y aller en voiture (Google Maps)", () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lon}`)],
     ["💬 Écrire en privé", () => { ensureConv("dm:" + key, n.name || key.slice(0, 8)); showTab("chat"); openConv("dm:" + key); }],
     adm && ["🔐 Se connecter (mot de passe)", need(c => { const p = prompt("Mot de passe (vide = invité) :"); if (p !== null) c.login(key, p); })],
     adm && ["🚪 Se déconnecter", need(c => c.logout(key))],
     adm && ["🛠 Console d'administration", () => openConsole(key, n.name)],
     adm && ["📊 Demander l'état", need(c => c.statusRequest(key))],
     ["🌡 Demander la télémétrie", need(c => c.telemetryRequest(key))],
-    ["🧭 Chercher le chemin", need(c => c.pathDiscovery(key))],
-    n.out_path && n.out_path.length && [`📍 Tracer le chemin (${n.out_path.length} relais)`, need(c => c.trace(n.out_path))],
-    ["↺ Oublier le chemin", need(c => c.resetPath(key))],
+    bp && bp.path.length && [`📍 Tester la route (signal de chaque relais)`, need(c => c.trace(bp.path))],
+    ["↺ Oublier la route", need(c => { c.resetPath(key); delete n.disc; n.out_path = null; n.path_len = -1; store.set("nodes", nodes); renderNodes(); })],
     ["📣 Partager ce contact (voisins)", need(c => c.shareContact(key))],
     ["🪪 Copier sa carte de contact", need(c => c.exportContact(key))],
-    n.lat != null && ["🗺 Ouvrir dans une carte", () => window.open(`https://www.openstreetmap.org/?mlat=${n.lat}&mlon=${n.lon}#map=13/${n.lat}/${n.lon}`)],
     ["🗑 Supprimer du module", need(c => { if (confirm(`Supprimer « ${n.name} » des contacts du module ?`)) { c.removeContact(key); delete nodes[key]; store.set("nodes", nodes); renderNodes(); } })],
-  ]);
+  ])));
+  openNode = key;
 }
 function openConsole(key, name) {
   consoleFor = key;
@@ -637,6 +719,21 @@ function drawGrid() {
 
 // ====================================================================== démarrage
 renderConvs(); renderNodes();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// ---- mises à jour : la nouvelle version se télécharge seule, puis l'appli propose de la charger
+$("#app-version").textContent = `PocketScope ${APP_VERSION} — © FR84jp`;
+let swReg = null;
+if ("serviceWorker" in navigator) {
+  let controlled = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js").then(r => { swReg = r; }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (controlled) $("#update-bar").hidden = false; controlled = true; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && swReg) swReg.update().catch(() => {}); });
+}
+$("#btn-reload").onclick = () => { if (link) link.disconnect(); location.reload(); };
+$("#btn-update").onclick = async () => {
+  if (!swReg) return toast("Mise à jour indisponible dans ce navigateur");
+  toast("Recherche d'une mise à jour…");
+  try { await swReg.update(); } catch (e) { return toast("Pas de connexion Internet"); }
+  setTimeout(() => { if (!swReg.installing && !swReg.waiting && $("#update-bar").hidden) toast(`Tu as déjà la dernière version (${APP_VERSION})`); }, 1500);
+};
 if (!BleLink.available()) status("Bluetooth non disponible dans ce navigateur : utilise Chrome pour Android");
 window.addEventListener("beforeunload", () => { if (link) link.disconnect(); });
