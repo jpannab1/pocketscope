@@ -5,7 +5,7 @@ import { BBS } from "./bbs.js";
 import * as K from "./sky.js";
 import { bestPath, buildRoute } from "./route.js";
 
-const APP_VERSION = "1.1";                       // à garder identique dans sw.js
+const APP_VERSION = "1.1.1";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -720,6 +720,7 @@ function drawGrid() {
 // ====================================================================== démarrage
 renderConvs(); renderNodes();
 // ---- mises à jour : la nouvelle version se télécharge seule, puis l'appli propose de la charger
+$("#brand-version").textContent = APP_VERSION;
 $("#app-version").textContent = `PocketScope ${APP_VERSION} — © FR84jp`;
 let swReg = null;
 if ("serviceWorker" in navigator) {
