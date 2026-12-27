@@ -1,0 +1,52 @@
+# PocketScope 1.0
+
+© FR84jp — la version Android de RadioScope.
+
+PocketScope est une **appli web installable** : elle s'ouvre dans Chrome pour Android et s'ajoute en icône sur l'écran d'accueil, comme une vraie appli. Elle contient :
+
+- **💬 Messages** : canaux et messages privés MeshCore par ton module en Bluetooth (T1000-E…), envoi de messages, gestion des canaux du module (#mot-dièse, privés : créer, rejoindre, renommer, copier la clé, supprimer), bouton Actualiser.
+- **📍 Nœuds** : liste (type, distance, cap, sauts, dernière annonce) et carte OpenStreetMap. Un appui sur un nœud ouvre ses actions : message privé, connexion à un relais ou un salon, console d'administration, état, télémétrie, chemin (chercher, tracer, oublier), partager, copier sa carte, supprimer.
+- **⚙ Module** : nom, position (avec le GPS du téléphone), radio (préréglages), puissance, options, télémétrie, code PIN Bluetooth, heure, état (batterie, bruit de fond, temps d'antenne…), annonces, import et export de contact, redémarrage, remise à zéro, console.
+- **🗂 BBS** : le même serveur BBS que RadioScope (bulletins et courrier par messages privés), avec l'option « Garder l'écran allumé ».
+- **🛰 Satellites** : prochains passages sur 24 h, position en direct (azimut, élévation, distance), fréquences corrigées de l'effet Doppler, tracé du passage et carte avec la trace et la zone de couverture. Position par locator ou par le GPS du téléphone.
+- **☀ Propagation** : flux solaire et indice Kp (NOAA), lever et coucher du soleil, état des bandes HF maintenant et sur 24 h (même modèle que RadioScope).
+
+Thème clair par défaut, sombre avec le bouton ☾ en haut à droite. L'appli marche aussi sans Internet, sauf la carte (les zones déjà vues restent en mémoire), les orbites et les données solaires (les dernières reçues sont gardées).
+
+## Mettre l'appli en ligne (une seule fois)
+
+Le Bluetooth dans le navigateur n'est autorisé que sur une adresse **https://**. Le plus simple et gratuit : **GitHub Pages**.
+
+1. Crée un compte sur github.com si tu n'en as pas.
+2. Crée un dépôt (« New repository ») nommé par exemple `pocketscope`, public.
+3. Dans le dépôt : « Add file » > « Upload files », et dépose **tout le contenu** de ce dossier (index.html, les dossiers css, js, vendor, icons, etc.). Valide (« Commit changes »).
+4. « Settings » > « Pages » : Source « Deploy from a branch », branche `main`, dossier `/ (root)`, « Save ».
+5. Une minute plus tard, l'appli est à l'adresse `https://ton-nom.github.io/pocketscope/`.
+
+Autre possibilité si ta Home Assistant est joignable en https depuis l'extérieur : copie le dossier dans `config/www/pocketscope/` et ouvre `https://ton-adresse/local/pocketscope/index.html`.
+
+## Installer sur le téléphone
+
+1. Ouvre l'adresse dans **Chrome** sur le téléphone.
+2. Menu ⋮ > **« Ajouter à l'écran d'accueil »** (ou « Installer l'application »).
+3. L'icône PocketScope apparaît : ouvre-la comme une appli.
+
+## Connecter le module MeshCore
+
+1. Ferme l'appli MeshCore du téléphone (déconnecte-la du module) : le module ne parle qu'à un seul appareil à la fois.
+2. Active le Bluetooth et la localisation du téléphone (Android en a besoin pour chercher les appareils Bluetooth).
+3. Dans PocketScope : bouton **« 🔵 Connecter »** en haut, choisis ton module (« MeshCore-… »).
+4. La première fois, Android demande le **code PIN** du module (souvent 123456) : c'est l'appairage, fait une fois pour toutes.
+
+## Limites
+
+- Android met en pause les applis web en arrière-plan : pour le **BBS**, laisse PocketScope ouvert au premier plan, coche « Garder l'écran allumé » et branche le téléphone. Pour un BBS permanent, un module avec le micrologiciel MeshCore « Room Server » reste la vraie solution.
+- Pas de récepteur SDR dans cette version (la clé RTL-SDR reste sur RadioScope pour Windows).
+- Les canaux « écoutés seulement » (sans être dans le module) et la liste des trames radio brutes sont seulement dans RadioScope pour Windows.
+- Les préréglages radio sont donnés à titre indicatif : vérifie les réglages de ton réseau local avant de changer.
+
+## Logiciels utilisés
+
+- Leaflet (carte) — licence BSD-2, voir `vendor/leaflet/LICENSE.txt`.
+- satellite.js (calcul des orbites SGP4) — licence MIT, voir `vendor/satellite-LICENSE.txt`.
+- Fonds de carte © contributeurs OpenStreetMap ; données solaires NOAA SWPC ; orbites CelesTrak.

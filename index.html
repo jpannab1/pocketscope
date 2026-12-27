@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f6f9">
+<meta name="description" content="PocketScope : MeshCore (Bluetooth), satellites et propagation, pour Android. © FR84jp">
+<title>PocketScope</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">📡 PocketScope</div>
+  <button id="btn-connect" class="chip">🔵 Connecter</button>
+  <button id="btn-theme" class="icon" title="Thème clair / sombre">☾</button>
+</header>
+<div id="status" class="status">Pas de module connecté</div>
+
+<main>
+  <!-- ======================= MESSAGES -->
+  <section id="tab-chat" class="tab active">
+    <div id="conv-list-view">
+      <div class="toolbar">
+        <button id="btn-channels">＃ Canaux</button>
+        <button id="btn-refresh">🔄 Actualiser</button>
+      </div>
+      <ul id="conv-list" class="list"></ul>
+      <p class="hint" id="chat-empty">Connecte ton module MeshCore (bouton en haut) pour voir les canaux et les messages.</p>
+    </div>
+    <div id="conv-view" hidden>
+      <div class="conv-head"><button id="btn-back" class="icon">←</button><span id="conv-title"></span><button id="btn-conv-menu" class="icon">⋮</button></div>
+      <div id="messages" class="messages"></div>
+      <form id="send-form" class="send"><input id="send-text" autocomplete="off" placeholder="Message…" maxlength="150"><button>Envoyer</button></form>
+    </div>
+  </section>
+
+  <!-- ======================= NŒUDS -->
+  <section id="tab-nodes" class="tab">
+    <div class="toolbar">
+      <div class="seg"><button data-v="list" class="on">☰ Liste</button><button data-v="map">🗺 Carte</button></div>
+      <button id="btn-advert">📣 S'annoncer</button>
+    </div>
+    <ul id="node-list" class="list"></ul>
+    <div id="node-map" class="map" hidden></div>
+  </section>
+
+  <!-- ======================= MODULE -->
+  <section id="tab-module" class="tab">
+    <div class="card"><h3>Identité et position</h3>
+      <label>Nom du nœud<input id="m-name" maxlength="31"></label>
+      <div class="row"><label>Latitude<input id="m-lat" type="number" step="0.00001"></label><label>Longitude<input id="m-lon" type="number" step="0.00001"></label></div>
+      <label class="check"><input type="checkbox" id="m-share"> Indiquer ma position dans mes annonces</label>
+      <div class="row"><button id="m-gps">📍 Position du téléphone</button><button id="m-apply-id">Appliquer</button></div>
+    </div>
+    <div class="card"><h3>Radio</h3>
+      <p class="hint">Tous les nœuds d'un réseau doivent avoir exactement les mêmes réglages.</p>
+      <label>Préréglage<select id="m-preset"></select></label>
+      <div class="row"><label>Fréquence (MHz)<input id="m-freq" type="number" step="0.001"></label><label>Largeur<select id="m-bw"></select></label></div>
+      <div class="row"><label>Facteur SF<input id="m-sf" type="number" min="5" max="12"></label><label>Codage CR 4/<input id="m-cr" type="number" min="5" max="8"></label></div>
+      <button id="m-apply-radio">Appliquer la radio</button>
+      <div class="row"><label>Puissance (dBm)<input id="m-txp" type="number" min="1" max="30"></label><button id="m-apply-txp">Appliquer</button></div>
+    </div>
+    <div class="card"><h3>Options</h3>
+      <label class="check"><input type="checkbox" id="m-manual"> Ajout manuel des contacts</label>
+      <label>Accusés de réception multiples<input id="m-multi" type="number" min="0" max="3"></label>
+      <label>Télémétrie de base : répondre à<select id="m-tb"></select></label>
+      <label>Télémétrie de position : répondre à<select id="m-tl"></select></label>
+      <label>Télémétrie d'environnement : répondre à<select id="m-te"></select></label>
+      <button id="m-apply-other">Appliquer les options</button>
+    </div>
+    <div class="card"><h3>Bluetooth et heure</h3>
+      <div class="row"><label>Code PIN<input id="m-pin" inputmode="numeric" maxlength="6"></label><button id="m-apply-pin">Changer le PIN</button></div>
+      <p id="m-time" class="hint">Heure du module : —</p>
+      <button id="m-sync-time">Régler sur l'heure du téléphone</button>
+    </div>
+    <div class="card"><h3>État du module <button id="m-refresh" class="small">Actualiser</button></h3>
+      <dl id="m-state" class="kv"></dl>
+    </div>
+    <div class="card"><h3>Actions</h3>
+      <div class="grid2">
+        <button data-act="advert0">📣 Voisins</button><button data-act="advert1">📣 Tout le réseau</button>
+        <button data-act="export">🪪 Ma carte de contact</button><button data-act="import">➕ Importer un contact</button>
+        <button data-act="tele">📡 Ma télémétrie</button><button data-act="reboot">🔄 Redémarrer</button>
+        <button data-act="reset" class="danger">⚠ Remise à zéro…</button>
+      </div>
+    </div>
+    <div class="card"><h3>Console et réponses</h3>
+      <form id="cli-form" class="send"><input id="cli-text" placeholder="commande du module, ex. : get radio"><button>Envoyer</button></form>
+      <pre id="m-log" class="log"></pre>
+    </div>
+  </section>
+
+  <!-- ======================= BBS -->
+  <section id="tab-bbs" class="tab">
+    <div class="card"><h3>Serveur BBS</h3>
+      <label class="check"><input type="checkbox" id="b-on"> BBS actif : répondre aux messages privés reçus</label>
+      <label class="check"><input type="checkbox" id="b-wake"> Garder l'écran allumé (Android met en pause les applis en arrière-plan)</label>
+      <label>Nom du BBS<input id="b-name"></label>
+      <label>Message d'accueil<input id="b-welcome" placeholder="Bienvenue sur … !"></label>
+      <label>Messages gardés (jours)<input id="b-days" type="number" min="1" max="365"></label>
+      <div class="row"><button id="b-save">Enregistrer</button><button id="b-announce">📣 Annoncer sur Public</button></div>
+      <p class="hint">Commandes en message privé : <b>?</b> aide • <b>b</b> bulletins • <b>l 12</b> lire • <b>p texte</b> poster • <b>m</b> courrier • <b>e nom texte</b> écrire • <b>s 3</b> supprimer • <b>q</b> qui • <b>i</b> info</p>
+      <p id="b-counts" class="hint"></p>
+    </div>
+    <div class="card"><h3>Bulletins <button id="b-post" class="small">✏ Publier</button></h3><ul id="b-list" class="list"></ul></div>
+    <div class="card"><h3>Utilisateurs</h3><ul id="b-users" class="list"></ul></div>
+    <div class="card"><h3>Journal</h3><pre id="b-log" class="log"></pre></div>
+  </section>
+
+  <!-- ======================= SATELLITES -->
+  <section id="tab-sat" class="tab">
+    <div class="card">
+      <div class="row"><label>Locator<input id="s-loc" maxlength="8"></label><button id="s-gps">📍 GPS</button><button id="s-tle">⟳ Orbites</button></div>
+      <p id="s-info" class="hint"></p>
+    </div>
+    <div class="card" id="s-live-card"><h3 id="s-live-title">Satellite</h3>
+      <div class="live">
+        <canvas id="s-polar" width="300" height="300"></canvas>
+        <dl id="s-live" class="kv"></dl>
+      </div>
+      <div id="s-map" class="map small"></div>
+    </div>
+    <div class="card"><h3>Prochains passages (24 h)</h3><ul id="s-passes" class="list"></ul></div>
+  </section>
+
+  <!-- ======================= PROPAGATION -->
+  <section id="tab-prop" class="tab">
+    <div class="card"><h3>Soleil et géomagnétisme <button id="p-refresh" class="small">⟳</button></h3><dl id="p-solar" class="kv"></dl></div>
+    <div class="card"><h3>Bandes HF maintenant</h3><div id="p-now" class="bands"></div><p class="hint">Estimation simplifiée (flux solaire, hauteur du soleil, indice Kp) pour des liaisons de 1000 à 3000 km depuis ta position.</p></div>
+    <div class="card"><h3>Prochaines 24 h</h3><div class="scroll-x"><canvas id="p-grid" height="300"></canvas></div>
+      <p class="legend"><i class="s0"></i>fermée <i class="s1"></i>mauvaise <i class="s2"></i>moyenne <i class="s3"></i>bonne</p></div>
+  </section>
+</main>
+
+<nav id="nav">
+  <button data-tab="chat" class="on">💬<span>Messages</span></button>
+  <button data-tab="nodes">📍<span>Nœuds</span></button>
+  <button data-tab="module">⚙<span>Module</span></button>
+  <button data-tab="bbs">🗂<span>BBS</span></button>
+  <button data-tab="sat">🛰<span>Satellites</span></button>
+  <button data-tab="prop">☀<span>Propag.</span></button>
+</nav>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-body"><h3 id="sheet-title"></h3><div id="sheet-content"></div><button id="sheet-close" class="wide">Fermer</button></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
