@@ -1,5 +1,5 @@
 // PocketScope (version Android de RadioScope) : MeshCore (Bluetooth), satellites, propagation.  © FR84jp
-import { Companion, NODE_TYPES, PUBLIC_SECRET, RADIO_PRESETS, TELEMETRY_MODES, hashtagSecret, parseAdvert, toHex, hexToBytes } from "./companion.js";
+import { Companion, NODE_TYPES, PUBLIC_SECRET, RADIO_PRESETS, TELEMETRY_MODES, hashtagSecret, parseAdvert, relaysOf, toHex, hexToBytes } from "./companion.js";
 import { BleLink } from "./ble.js";
 import { BBS } from "./bbs.js";
 import * as K from "./sky.js";
@@ -7,7 +7,7 @@ import { bestPath, buildRoute } from "./route.js";
 import { Finder, THEMES, suggestions, search, slug, depInfo } from "./finder.js";
 import { DEPARTEMENTS } from "./names.js";
 
-const APP_VERSION = "1.2.1";                       // à garder identique dans sw.js
+const APP_VERSION = "1.2.2";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -148,7 +148,7 @@ function onEvent(type, d) {
     case "message": onMessage(d); break;
     case "info": status(d.text, d.ok); mlog(d.text); break;
     case "error": status(d, false); break;
-    case "rx": if (d.raw) { finder.onRaw(d.raw, d.snr); onAdvert(parseAdvert(d.raw)); } break;
+    case "rx": if (d.raw) { finder.onRaw(d.raw, d.snr); onAdvert(parseAdvert(d.raw)); onRelays(relaysOf(d.raw)); } break;
     case "battery": stateSet("batt", `${(d.mv / 1000).toFixed(2)} V (≈ ${battPct(d.mv)} %)`); if (d.total_kb) stateSet("mem", `${d.used_kb} / ${d.total_kb} Ko`); break;
     case "stats":
       if (d.kind === "core") stateSet("up", fmtDur(d.uptime));
@@ -159,6 +159,7 @@ function onEvent(type, d) {
     case "uri": copy(d.uri); mlog("carte de contact : " + d.uri); break;
     case "cli": mlog("module > " + d.text); break;
     case "login": case "status": case "telemetry": case "path": case "trace": {
+      if (d.prefix && (type !== "login" || d.ok)) markHeard(nodes[Object.keys(nodes).find(k => k.startsWith(d.prefix))]);
       if (type === "path" && onRouteFound(d)) { mlog(describeRemote(type, d)); break; }
       const t = describeRemote(type, d);
       mlog(t); status(t.split("\n")[0], type !== "login" || d.ok);
@@ -182,6 +183,7 @@ function addMsg(key, title, m) {
   renderConvs();
 }
 function onMessage(d) {
+  if (d.pubkey && d.cli) markHeard(nodes[d.pubkey] || nodes[Object.keys(nodes).find(k => k.startsWith(d.pubkey))]);
   if (d.cli && d.pubkey && consoleFor && d.pubkey.startsWith(consoleFor.slice(0, 12))) { consoleLog(d.text); return; }
   const m = { t: Date.now(), who: d.from || "?", text: d.text, snr: d.snr, hops: d.hops, me: false };
   if (d.channel !== null) addMsg("ch:" + d.channel, d.channel, m);
@@ -408,7 +410,7 @@ function renderNodes() {
     return { ...n, d, b };
   }).sort((a, b) => heardAt(b) - heardAt(a));
   for (const n of list) {
-    const recent = Date.now() / 1000 - heardAt(n) < 86400;
+    const recent = isRecent(n);
     const info = [n.node_type, n.d != null ? `${n.d.toFixed(1)} km, cap ${Math.round(n.b)}°` : null,
       hopsText(n), ago(heardAt(n)), n.clock ? "⚠ horloge fausse" : null].filter(Boolean).join(" • ");
     ul.append(el("li", { class: recent ? "" : "dim", onclick: () => nodeMenu(n.pubkey) },
@@ -432,7 +434,7 @@ function drawNodeMap(fit = false) {
   for (const km of [10, 25, 50, 100, 200]) L.circle(h, { radius: km * 1000, color: "#888", weight: 1, dashArray: "4 4", fill: false }).addTo(nodeLayer);
   for (const n of Object.values(nodes)) {
     if (n.lat == null || !(n.lat || n.lon)) continue;
-    const recent = Date.now() / 1000 - heardAt(n) < 86400;
+    const recent = isRecent(n);
     const m = L.circleMarker([n.lat, n.lon], { radius: n.node_type === "Relais" ? 7 : 6, color: "#fff", weight: 1.5,
       fillColor: TYPE_COLOR[n.node_type] || "#888", fillOpacity: recent ? 1 : .45 }).addTo(nodeLayer);
     m.bindTooltip(n.name || n.pubkey.slice(0, 8), { direction: "right", className: "lbl" });
@@ -515,6 +517,20 @@ function onRouteFound(d) {
 }
 /** Dernière fois que le nœud a été entendu (secondes). */
 function heardAt(n) { return n.heard || n.last_advert || 0; }
+/** Un relais ne s'annonce à tout le réseau que toutes les 47 h par défaut : on ne le grise qu'après 3 jours de silence. */
+function isRecent(n) { return Date.now() / 1000 - heardAt(n) < 3 * 86400; }
+function markHeard(n) {
+  const t = Date.now() / 1000; if (!n || t - (n.heard || 0) < 30) return;
+  n.heard = t; store.set("nodes", nodes); scheduleNodes();
+}
+/** Un relais qui vient de répéter un message est vivant, même sans annonce. On ne le note que si son code désigne un seul relais connu. */
+function onRelays(codes) {
+  codes.forEach((c, i) => {
+    if (c.length < 4 && i < codes.length - 1) return;            // code d'un octet : trop ambigu pour un relais lointain
+    const m = Object.values(nodes).filter(n => n.node_type === "Relais" && n.pubkey.startsWith(c));
+    if (m.length === 1) markHeard(m[0]);
+  });
+}
 /** Annonce entendue à la radio. Le module l'ignore si l'horloge du nœud a reculé : on note quand même l'heure et la position manquante. */
 function onAdvert(a) {
   const n = a && nodes[a.pubkey]; if (!n) return;

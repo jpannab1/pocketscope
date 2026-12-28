@@ -11,6 +11,16 @@ export const RADIO_PRESETS = [
   ["États-Unis / Canada (recommandé)", 910.525, 62.5, 7, 5],
   ["Australie / Nouvelle-Zélande", 915.800, 250.0, 10, 5],
 ];
+/** Relais qui viennent de répéter un paquet diffusé : débuts de clé, du premier au dernier (celui qu'on entend directement). */
+export function relaysOf(raw) {
+  const route = raw[0] & 3, type = (raw[0] >> 2) & 15;
+  if (raw.length < 4 || route > 1 || type === 9) return [];      // route directe et tests de route : le chemin ne dit pas qui a parlé
+  let i = 1; if (route === 0) i += 4;
+  const pl = raw[i++], n = pl & 0x3F, size = (pl >> 6) + 1, out = [];
+  if (size > 3 || raw.length < i + n * size) return [];
+  for (let k = 0; k < n; k++, i += size) out.push(toHex(raw.subarray(i, i + size)));
+  return out;
+}
 /** Annonce brute entendue à la radio : clé, heure écrite par le nœud et position éventuelle (null si ce n'est pas une annonce). */
 export function parseAdvert(raw) {
   if (raw.length < 4) return null;
