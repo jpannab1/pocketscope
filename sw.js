@@ -1,5 +1,5 @@
 // PocketScope : fonctionne aussi hors ligne (l'appli elle-même ; les données radio viennent du module).
-const VERSION = "pocketscope-1.2.1";
+const VERSION = "pocketscope-1.2.2";
 const SHELL = ["./", "index.html", "css/style.css", "js/app.js", "js/companion.js", "js/ble.js", "js/bbs.js", "js/sky.js", "js/route.js", "js/finder.js", "js/names.js",
   "vendor/satellite.esm.js", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
