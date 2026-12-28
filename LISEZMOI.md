@@ -1,4 +1,4 @@
-# PocketScope 1.2
+# PocketScope 1.2.1
 
 © FR84jp — la version Android de RadioScope.
 
@@ -12,6 +12,12 @@ PocketScope est une **appli web installable** : elle s'ouvre dans Chrome pour An
 - **☀ Propagation** : flux solaire et indice Kp (NOAA), lever et coucher du soleil, état des bandes HF maintenant et sur 24 h (même modèle que RadioScope).
 
 Thème clair par défaut, sombre avec le bouton ☾ en haut à droite. L'appli marche aussi sans Internet, sauf la carte (les zones déjà vues restent en mémoire), les orbites et les données solaires (les dernières reçues sont gardées).
+
+## Nouveautés de la 1.2.1
+
+- Un nœud n'est plus grisé à tort quand son horloge est fausse : l'appli utilise l'heure où le module l'a entendu.
+- « ⚠ horloge fausse » s'affiche dans la liste et dans la fiche du nœud.
+- La position d'un nœud à l'horloge fausse est lue directement dans son annonce quand le module ne l'a pas.
 
 ## Nouveautés de la 1.2
 
