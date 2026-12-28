@@ -11,6 +11,20 @@ export const RADIO_PRESETS = [
   ["États-Unis / Canada (recommandé)", 910.525, 62.5, 7, 5],
   ["Australie / Nouvelle-Zélande", 915.800, 250.0, 10, 5],
 ];
+/** Annonce brute entendue à la radio : clé, heure écrite par le nœud et position éventuelle (null si ce n'est pas une annonce). */
+export function parseAdvert(raw) {
+  if (raw.length < 4) return null;
+  const route = raw[0] & 3; if (((raw[0] >> 2) & 15) !== 4) return null;
+  let i = 1; if (route === 0 || route === 3) i += 4;
+  const pl = raw[i++]; i += (pl & 0x3F) * ((pl >> 6) + 1);
+  if (raw.length < i + 101) return null;                       // clé 32, heure 4, signature 64, drapeaux 1
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), a = { pubkey: toHex(raw.subarray(i, i + 32)), time: dv.getUint32(i + 32, true), lat: null, lon: null };
+  if (raw[i + 100] & 0x10 && raw.length >= i + 109) {
+    const lat = dv.getInt32(i + 101, true) / 1e6, lon = dv.getInt32(i + 105, true) / 1e6;
+    if ((lat || lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) { a.lat = lat; a.lon = lon; }
+  }
+  return a;
+}
 export const TELEMETRY_MODES = { 0: "personne", 1: "contacts favoris", 2: "tout le monde" };
 
 // ------------------------------------------------------------------ octets
@@ -297,6 +311,7 @@ export class Companion {
     const lat = dv.getInt32(136, true), lon = dv.getInt32(140, true);
     return { pubkey: toHex(f.subarray(1, 33)), node_type: NODE_TYPES[f[33]] || "?", flags: f[34], path_len: s8(f[35]),
       out_path: readPath(f, 35)[0], name: cstr(f.subarray(100, 132)), last_advert: dv.getUint32(132, true),
+      lastmod: f.length >= 148 ? dv.getUint32(144, true) : 0,
       lat: lat || lon ? lat / 1e6 : null, lon: lat || lon ? lon / 1e6 : null };
   }
 

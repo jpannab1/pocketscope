@@ -1,5 +1,5 @@
 // PocketScope (version Android de RadioScope) : MeshCore (Bluetooth), satellites, propagation.  © FR84jp
-import { Companion, NODE_TYPES, PUBLIC_SECRET, RADIO_PRESETS, TELEMETRY_MODES, hashtagSecret, toHex, hexToBytes } from "./companion.js";
+import { Companion, NODE_TYPES, PUBLIC_SECRET, RADIO_PRESETS, TELEMETRY_MODES, hashtagSecret, parseAdvert, toHex, hexToBytes } from "./companion.js";
 import { BleLink } from "./ble.js";
 import { BBS } from "./bbs.js";
 import * as K from "./sky.js";
@@ -7,7 +7,7 @@ import { bestPath, buildRoute } from "./route.js";
 import { Finder, THEMES, suggestions, search, slug, depInfo } from "./finder.js";
 import { DEPARTEMENTS } from "./names.js";
 
-const APP_VERSION = "1.2";                       // à garder identique dans sw.js
+const APP_VERSION = "1.2.1";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -137,14 +137,18 @@ function onEvent(type, d) {
       renderConvs(); if (!$("#sheet").hidden && $("#sheet-title").textContent === "Canaux du module") channelsSheet();
       break;
     case "contact": {
-      const n = nodes[d.pubkey] = Object.assign(nodes[d.pubkey] || {}, d);
+      const old = nodes[d.pubkey] || {}, t = Date.now() / 1000;
+      if (d.lat == null && old.raw_pos) { d.lat = old.lat; d.lon = old.lon; } else old.raw_pos = false;
+      // Dernière écoute : l'heure du module compte autant que celle écrite par le nœud, dont l'horloge peut être fausse
+      d.heard = Math.max(old.heard || 0, ...[d.lastmod, d.last_advert].filter(v => v > 1.6e9 && v <= t + 300).map(v => Math.min(v, t)));
+      nodes[d.pubkey] = Object.assign(old, d);
       store.set("nodes", nodes); scheduleNodes(); break;
     }
     case "contact_deleted": delete nodes[d.pubkey]; store.set("nodes", nodes); renderNodes(); break;
     case "message": onMessage(d); break;
     case "info": status(d.text, d.ok); mlog(d.text); break;
     case "error": status(d, false); break;
-    case "rx": if (d.raw) finder.onRaw(d.raw, d.snr); break;
+    case "rx": if (d.raw) { finder.onRaw(d.raw, d.snr); onAdvert(parseAdvert(d.raw)); } break;
     case "battery": stateSet("batt", `${(d.mv / 1000).toFixed(2)} V (≈ ${battPct(d.mv)} %)`); if (d.total_kb) stateSet("mem", `${d.used_kb} / ${d.total_kb} Ko`); break;
     case "stats":
       if (d.kind === "core") stateSet("up", fmtDur(d.uptime));
@@ -402,11 +406,11 @@ function renderNodes() {
     const has = n.lat != null && (n.lat || n.lon);
     const [d, b] = has ? distBearing(hl, ho, n.lat, n.lon) : [null, null];
     return { ...n, d, b };
-  }).sort((a, b) => (b.last_advert || 0) - (a.last_advert || 0));
+  }).sort((a, b) => heardAt(b) - heardAt(a));
   for (const n of list) {
-    const recent = Date.now() / 1000 - (n.last_advert || 0) < 86400;
+    const recent = Date.now() / 1000 - heardAt(n) < 86400;
     const info = [n.node_type, n.d != null ? `${n.d.toFixed(1)} km, cap ${Math.round(n.b)}°` : null,
-      hopsText(n), ago(n.last_advert)].filter(Boolean).join(" • ");
+      hopsText(n), ago(heardAt(n)), n.clock ? "⚠ horloge fausse" : null].filter(Boolean).join(" • ");
     ul.append(el("li", { class: recent ? "" : "dim", onclick: () => nodeMenu(n.pubkey) },
       el("span", { class: "ico" }, TYPE_ICON[n.node_type] || "❔"),
       el("div", { class: "main" }, el("div", { class: "t" }, n.name || n.pubkey.slice(0, 8)), el("div", { class: "s" }, info))));
@@ -428,7 +432,7 @@ function drawNodeMap(fit = false) {
   for (const km of [10, 25, 50, 100, 200]) L.circle(h, { radius: km * 1000, color: "#888", weight: 1, dashArray: "4 4", fill: false }).addTo(nodeLayer);
   for (const n of Object.values(nodes)) {
     if (n.lat == null || !(n.lat || n.lon)) continue;
-    const recent = Date.now() / 1000 - (n.last_advert || 0) < 86400;
+    const recent = Date.now() / 1000 - heardAt(n) < 86400;
     const m = L.circleMarker([n.lat, n.lon], { radius: n.node_type === "Relais" ? 7 : 6, color: "#fff", weight: 1.5,
       fillColor: TYPE_COLOR[n.node_type] || "#888", fillOpacity: recent ? 1 : .45 }).addTo(nodeLayer);
     m.bindTooltip(n.name || n.pubkey.slice(0, 8), { direction: "right", className: "lbl" });
@@ -509,11 +513,21 @@ function onRouteFound(d) {
   if (openNode === key) nodeMenu(key); else toast(`Route trouvée vers « ${nodes[key].name} »`);
   return true;
 }
+/** Dernière fois que le nœud a été entendu (secondes). */
+function heardAt(n) { return n.heard || n.last_advert || 0; }
+/** Annonce entendue à la radio. Le module l'ignore si l'horloge du nœud a reculé : on note quand même l'heure et la position manquante. */
+function onAdvert(a) {
+  const n = a && nodes[a.pubkey]; if (!n) return;
+  const t = Date.now() / 1000;
+  n.heard = t; n.clock = Math.abs(a.time - t) > 86400 ? a.time : 0;
+  if (a.lat != null && (n.lat == null || n.raw_pos)) { n.lat = a.lat; n.lon = a.lon; n.raw_pos = true; }
+  store.set("nodes", nodes); scheduleNodes();
+}
 function nodeMenu(key) {
   const n = nodes[key] || { pubkey: key, name: key.slice(0, 8), node_type: "?" };
   const adm = ["Relais", "Salon (room)", "Capteur"].includes(n.node_type), has = n.lat != null && (n.lat || n.lon), bp = bestPath(n);
   const act = list => el("div", { class: "actions" }, list.filter(Boolean).map(([t, fn, stay]) => el("button", { onclick: () => { if (!stay) closeSheet(); fn(); } }, t)));
-  sheet(`${TYPE_ICON[n.node_type] || ""} ${n.name || key.slice(0, 8)}`, el("div", {}, routeCard(n), act([
+  sheet(`${TYPE_ICON[n.node_type] || ""} ${n.name || key.slice(0, 8)}`, el("div", {}, n.clock ? el("p", { class: "hint" }, `⚠ L'horloge de ce nœud est fausse (il se croit le ${new Date(n.clock * 1000).toLocaleDateString("fr-FR")}).` + (adm ? " Si c'est le tien : connexion, puis « clock sync » dans la console d'administration." : "")) : null, routeCard(n), act([
     [bp ? "🧭 Rechercher la route à nouveau" : "🧭 Chercher la route", () => searchRoute(key), true],
     has && ["🗺 Voir la route en grand", () => { routeKey = key; showTab("nodes"); $('#tab-nodes .seg button[data-v="map"]').click(); }],
     has && ["🚗 Y aller en voiture (Google Maps)", () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lon}`)],
