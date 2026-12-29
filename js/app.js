@@ -7,7 +7,7 @@ import { bestPath, buildRoute } from "./route.js";
 import { Finder, THEMES, suggestions, search, slug, depInfo } from "./finder.js";
 import { DEPARTEMENTS } from "./names.js";
 
-const APP_VERSION = "1.2.2";                       // à garder identique dans sw.js
+const APP_VERSION = "1.3.0";                       // à garder identique dans sw.js
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -93,38 +93,133 @@ let currentConv = null;
 function emit(type, d) {
   try { onEvent(type, d); } catch (e) { console.error(e); }
 }
-$("#btn-connect").onclick = async () => {
-  if (client) { disconnect(); return; }
-  if (!BleLink.available()) {
-    sheet("Bluetooth indisponible", el("p", {}, "Ce navigateur ne gère pas le Bluetooth. Ouvre PocketScope dans Chrome pour Android, avec le Bluetooth et la localisation activés."));
-    return;
-  }
-  status("recherche du module… (coupe d'abord l'appli MeshCore du téléphone)");
-  link = new BleLink(f => client && client.handle(f), () => { status("liaison Bluetooth coupée", false); cleanup(); });
+// ---- connexion automatique : au démarrage (module déjà autorisé) et après une coupure
+let userDisconnect = false, retryT = null, retryMs = 3000, retryDev = null, connecting = false;
+const autoOn = () => store.get("bleAuto", true);
+
+async function openLink(device = null) {
+  if (link) link.detach();
+  link = new BleLink(f => client && client.handle(f), onLinkClosed);
+  connecting = true;
   try {
-    const name = await link.connect();
+    const name = await link.connect(device);
+    userDisconnect = false; retryMs = 3000; retryDev = link.device;
+    clearTimeout(retryT);
+    store.set("bleLast", { id: link.device.id, name });
     client = new Companion(link, emit);
     $("#btn-connect").textContent = "🟢 " + name;
     $("#btn-connect").classList.add("on");
     status("connecté à " + name, true);
     client.start(); finder.load(); scheduleChannels();
     setTimeout(() => { if (client) { client.getBattery(); client.getStats(); client.getTime(); } }, 1500);
-  } catch (e) {
-    cleanup();
-    const m = String(e.message || e);
-    if (/cancel/i.test(m)) status("aucun module choisi");
-    else if (/auth|security|encrypt|insufficient/i.test(m)) status("échec : Android doit appairer le module (code PIN, souvent 123456) — réessaie", false);
-    else status("échec : " + m + " — le module est-il pris par l'appli MeshCore ?", false);
+    fillAutoState();
+  } finally {
+    connecting = false;
   }
+}
+
+function connectError(e) {
+  const m = String(e.message || e);
+  if (/cancel/i.test(m)) status("aucun module choisi");
+  else if (/auth|security|encrypt|insufficient/i.test(m)) status("échec : Android doit appairer le module (code PIN, souvent 123456) — réessaie", false);
+  else status("échec : " + m + " — le module est-il pris par l'appli MeshCore ?", false);
+}
+
+$("#btn-connect").onclick = async () => {
+  if (client) { disconnect(); return; }
+  if (!BleLink.available()) {
+    sheet("Bluetooth indisponible", el("p", {}, "Ce navigateur ne gère pas le Bluetooth. Ouvre PocketScope dans Chrome pour Android, avec le Bluetooth et la localisation activés."));
+    return;
+  }
+  if (connecting) return;
+  clearTimeout(retryT);
+  status("recherche du module… (coupe d'abord l'appli MeshCore du téléphone)");
+  try { await openLink(); } catch (e) { cleanup(); connectError(e); }
 };
+
+// Liaison coupée sans que l'utilisateur l'ait demandé : on réessaie tout seul
+function onLinkClosed() {
+  if (!client) return;               // échec pendant une tentative : géré par celui qui l'a lancée
+  const dev = link && link.device;
+  cleanup();
+  if (userDisconnect || !autoOn() || !dev) { status("liaison Bluetooth coupée", false); return; }
+  retryDev = dev; retryMs = 3000;
+  status("liaison coupée — reconnexion automatique…", false);
+  scheduleRetry();
+}
+
+function scheduleRetry(delay = retryMs) {
+  clearTimeout(retryT);
+  if (!retryDev || client || userDisconnect || !autoOn()) return;
+  retryT = setTimeout(async () => {
+    if (client || connecting || userDisconnect || !autoOn()) return;
+    const name = retryDev.name || "le module";
+    status(`connexion automatique à ${name}…`);
+    try {
+      await openLink(retryDev);
+    } catch (e) {
+      if (/auth|security|encrypt|insufficient/i.test(String(e.message || e))) { connectError(e); return; }
+      retryMs = Math.min(retryMs * 2, 60000);
+      status(`${name} hors de portée ou occupé — nouvel essai dans ${Math.round(retryMs / 1000)} s`, false);
+      scheduleRetry();
+    }
+  }, delay);
+}
+
+// Au démarrage : retrouver le dernier module autorisé (Chrome le permet avec getDevices)
+async function autoStart() {
+  fillAutoState();
+  if (!autoOn() || !BleLink.available()) return;
+  const last = store.get("bleLast", null);
+  if (!last) return;
+  const devs = await BleLink.knownDevices();
+  const dev = devs.find(d => d.id === last.id) || devs.find(d => d.name && d.name === last.name);
+  if (!dev) {
+    $("#btn-connect").textContent = "🔵 " + last.name;
+    status(`touche « ${last.name} » pour te connecter` + (BleLink.canRemember() ? "" : " (connexion automatique au démarrage : voir Module › Application)"));
+    return;
+  }
+  retryDev = dev; retryMs = 3000;
+  scheduleRetry(300);
+}
+
+// Retour dans l'appli (écran rallumé, appli remise au premier plan) : nouvel essai immédiat
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !client && retryDev && autoOn() && !userDisconnect) { retryMs = 3000; scheduleRetry(500); }
+});
+
+function fillAutoState() {
+  const box = $("#ble-auto");
+  if (!box) return;
+  box.checked = autoOn();
+  const last = store.get("bleLast", null);
+  $("#ble-auto-state").textContent =
+    (last ? `Module mémorisé : ${last.name}. ` : "Aucun module mémorisé : connecte-toi une première fois avec le bouton en haut. ") +
+    (BleLink.canRemember()
+      ? "Au démarrage, PocketScope se reconnecte tout seul ; après une coupure, il réessaie en boucle."
+      : "Après une coupure, PocketScope réessaie tout seul. Pour la connexion automatique au démarrage, Chrome doit autoriser la mémorisation des modules : ouvre chrome://flags, cherche « Web Bluetooth new permissions backend », mets « Enabled » et relance Chrome.");
+}
+$("#ble-auto").onchange = e => {
+  store.set("bleAuto", e.target.checked);
+  if (!e.target.checked) clearTimeout(retryT); else if (!client && retryDev) scheduleRetry(300);
+  fillAutoState();
+};
+
 function cleanup() {
   if (client) client.stop();
   client = null;
-  $("#btn-connect").textContent = "🔵 Connecter";
+  const last = store.get("bleLast", null);
+  $("#btn-connect").textContent = "🔵 " + (last && autoOn() ? last.name : "Connecter");
   $("#btn-connect").classList.remove("on");
   scheduleChannels();
 }
-function disconnect() { if (link) link.disconnect(); cleanup(); status("déconnecté"); }
+function disconnect() {
+  userDisconnect = true;
+  clearTimeout(retryT);
+  if (link) { link.detach(); link.disconnect(); }
+  cleanup();
+  status("déconnecté (reconnexion automatique suspendue jusqu'au prochain « Connecter »)");
+}
 
 function onEvent(type, d) {
   switch (type) {
@@ -850,4 +945,5 @@ $("#btn-update").onclick = async () => {
   setTimeout(() => { if (!swReg.installing && !swReg.waiting && $("#update-bar").hidden) toast(`Tu as déjà la dernière version (${APP_VERSION})`); }, 1500);
 };
 if (!BleLink.available()) status("Bluetooth non disponible dans ce navigateur : utilise Chrome pour Android");
+else autoStart();
 window.addEventListener("beforeunload", () => { if (link) link.disconnect(); });

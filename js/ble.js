@@ -17,8 +17,15 @@ export class BleLink {
       filters: [{ services: [NUS_SERVICE] }, { namePrefix: "MeshCore" }],
       optionalServices: [NUS_SERVICE],
     });
-    this.device.addEventListener("gattserverdisconnected", () => this.onClose && this.onClose());
-    const server = await this.device.gatt.connect();
+    this._onDisc = () => this.onClose && this.onClose();
+    this.device.addEventListener("gattserverdisconnected", this._onDisc);
+    let server;
+    try {
+      server = await this.device.gatt.connect();
+    } catch (e) {
+      this.detach();
+      throw e;
+    }
     const svc = await server.getPrimaryService(NUS_SERVICE);
     this.rx = await svc.getCharacteristic(NUS_RX);
     this.tx = await svc.getCharacteristic(NUS_TX);
@@ -36,9 +43,18 @@ export class BleLink {
     else await this.rx.writeValue(bytes);
   }
 
+  // Ne plus écouter la coupure de ce lien (avant d'en ouvrir un autre sur le même module)
+  detach() {
+    if (this.device && this._onDisc) this.device.removeEventListener("gattserverdisconnected", this._onDisc);
+    this._onDisc = null;
+  }
+
   disconnect() {
     try { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) { /* rien */ }
   }
+
+  // Chrome sait-il retrouver un module déjà autorisé sans le sélecteur ? (getDevices)
+  static canRemember() { return !!(navigator.bluetooth && navigator.bluetooth.getDevices); }
 
   // Reconnexion à un module déjà autorisé (Chrome récent : getDevices)
   static async knownDevices() {

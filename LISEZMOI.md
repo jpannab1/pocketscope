@@ -82,3 +82,13 @@ Autre possibilité si ta Home Assistant est joignable en https depuis l'extérie
 - Leaflet (carte) — licence BSD-2, voir `vendor/leaflet/LICENSE.txt`.
 - satellite.js (calcul des orbites SGP4) — licence MIT, voir `vendor/satellite-LICENSE.txt`.
 - Fonds de carte © contributeurs OpenStreetMap ; données solaires NOAA SWPC ; orbites CelesTrak.
+
+## 1.3.0 — connexion automatique au T1000-E
+
+- PocketScope mémorise le dernier module connecté.
+- **Après une coupure** (hors de portée, module redémarré…), il se reconnecte tout seul : nouvel essai après 3 s, puis 6, 12… jusqu'à 1 min,
+  et tout de suite quand on revient dans l'appli.
+- **Au démarrage**, il se connecte sans passer par le sélecteur si Chrome sait retrouver les modules déjà autorisés.
+  Sur certains Chrome Android, il faut l'activer une fois : `chrome://flags` → « Web Bluetooth new permissions backend » → Enabled → relancer Chrome.
+- Le bouton en haut affiche le nom du module ; le toucher pendant la connexion = déconnexion volontaire (plus d'essais automatiques jusqu'au prochain « Connecter »).
+- Réglage : onglet Module › Application › « Connexion automatique au module ».
